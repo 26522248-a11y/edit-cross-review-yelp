@@ -275,7 +275,7 @@ poc/console-snippet.js     paste-in-console PoC
 poc/harvest-targets.js     public encid harvest (NR + removed buckets)
 docs/idor.md               full technical report, timeline, evidence
 docs/oracle.md             how to read review state without /biz
-docs/edit-behaviour.md     full edit matrix + root-cause notes
+docs/edit-behaviour.md     full matrix, handling rules, filter reality
 runner/flow.js             login + mutation harness (STAGE=idor, nral, counts, ...)
 run-idor.ps1               wrapper
 ```
@@ -291,6 +291,6 @@ run-idor.ps1               wrapper
 
 ## Disclaimer
 
-Testing was done on Yelp production with two self-owned accounts, one review of a third party was edited and restored (`-Bg0zhXP1OhZH3wsJQxsrg`, 2026-11-26, no-op edit). Numbers are single-machine measurements from a 4 GB Windows box behind a US residential proxy, not a controlled lab. Yelp changes bundles and paths regularly — selectors and `documentId`s are the parts most likely to rot first.
+Testing was done on Yelp production with two self-owned accounts. Two reviews of third parties were touched: one was moved from `not recommended` to `admin removed` by a no-op edit and was not restored (`-Bg0zhXP1OhZH3wsJQxsrg`), one rejected the edit as too old (`CANNOT_EDIT_TOO_OLD`). Numbers are single-machine measurements from a 4 GB Windows box behind a US residential proxy, not a controlled lab. Yelp changes bundles and paths regularly — selectors and `documentId`s are the parts most likely to rot first.
 
 MIT licensed. Not affiliated with Yelp.
