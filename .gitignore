@@ -1,0 +1,11 @@
+# runtime
+runs/
+runs-recon/
+profiles/
+*.log
+*.jsonl
+
+# os
+Thumbs.db
+desktop.ini
+.DS_Store
