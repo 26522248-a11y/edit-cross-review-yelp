@@ -25,7 +25,7 @@ No ownership check on `reviewEncid`. No prompt, no consent, no notification.
 | **Target discovery** | trivial — review `encid`s are public (see §3) |
 | **Impact** | defacement, competitor sabotage, star-rating manipulation, content injection under the victim's name, forced re-moderation |
 
-A 5★ review can be turned into a 1★ rant signed by the victim. A filtered review can be pushed back through Yelp's scoring pipeline by someone who does not own it. Because the edited review re-enters moderation, this is also the cheapest lever available for filter experiments on reviews you do not control.
+A 5★ review's body can be replaced with anything, under the victim's name, and the rating is writable too (large star jumps are the fragile case — see the matrix in §6). A filtered review can be pushed back through Yelp's scoring pipeline by someone who does not own it. Because the edited review re-enters moderation, this is also the cheapest lever available for filter experiments on reviews you do not control.
 
 ### Chain view — how it relates to the filter ("immortal reviews")
 
@@ -192,12 +192,12 @@ If the original is long, keep it in a file and pass it as `TEXT_FILE` to the run
 
 ## 6. What actually happens on the server (measured matrix)
 
-| Target state | no-op edit (identical text) | text change |
-|---|---|---|
-| recommended review (2 listings) | `EditReviewSuccess` | `EditReviewSuccess` |
-| plain `not recommended`, fraud-cluster listing | success → **moves to `admin removed`** | `UPSTREAM_SERVICE_ERROR` (500) |
-| `admin removed` review | `UPSTREAM_SERVICE_ERROR` | `UPSTREAM_SERVICE_ERROR` |
-| 34-day-old review (any state) | `EditReviewError` `CANNOT_EDIT_TOO_OLD` | same |
+| Target state | no-op edit (identical text) | text change | rating change |
+|---|---|---|---|
+| recommended review (2 listings) | `EditReviewSuccess` | `EditReviewSuccess` | 5★→1★ returned 500 twice, not retried |
+| plain `not recommended`, fraud-cluster listing | success → **moves to `admin removed`** | `UPSTREAM_SERVICE_ERROR` (500) | — |
+| `admin removed` review | `UPSTREAM_SERVICE_ERROR` | `UPSTREAM_SERVICE_ERROR` | — |
+| 34-day-old review (any state) | `EditReviewError` `CANNOT_EDIT_TOO_OLD` | same | same |
 
 So on a clean listing the edit is reliable and idempotent-ish. On a listing already in a fraud cluster it can **make things worse** (NR → removed) even when the text is unchanged. Check the buckets before and after with the query in §3; if the review is in `adminRemovedReviews`, an edit is usually wasted.
 
@@ -287,7 +287,7 @@ run-idor.ps1               wrapper
 - 2026-11-27 — `CreateReview` / `EditReview` persisted-query IDs recovered from the bundle.
 - 2026-11-27 — account A creates `09773a…`; account B edits it via `/gql/batch` → `EditReviewSuccess`, twice (change + restore).
 - 2026-11-27 — edit matrix and filter oracle measured; no write path for recommendation state found.
-- Not disclosed to Yelp. Two sandbox accounts were used; second-hand reviews were restored where touched.
+- Not disclosed to Yelp. Two sandbox accounts were used (`duatravelsuk@gmail.com` as owner, `wisejayc@gmail.com` as attacker; both throwaway, may still be alive); second-hand reviews were restored where touched.
 
 ## Disclaimer
 
