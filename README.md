@@ -39,6 +39,15 @@ No ownership check on `reviewEncid`. No prompt, no consent, no notification.
 > [`docs/cannot-edit-too-old.md`](docs/cannot-edit-too-old.md),
 > [`poc/old-review-gate.py`](poc/old-review-gate.py),
 > [`poc/mobile-sign.py`](poc/mobile-sign.py).
+>
+> **2026-11-29 — adjacent finding: SSRF from production AWS (7.7 High).**
+> `EditBasicBizInfo` accepts an arbitrary `websiteUrl` and the backend fetches
+> it from AWS us-west-2 (`52.35.20.1`) within seconds, following redirects.
+> Direct private/link-local URLs are rejected, but a public redirector to
+> `169.254.255.254:1337` is followed — the check only covers the first hop.
+> Separate from the `EditReview` IDOR; this one is blind (no response
+> reflection). Details: [`docs/ssrf-biz-website.md`](docs/ssrf-biz-website.md),
+> [`poc/biz-website-ssrf.py`](poc/biz-website-ssrf.py).
 
 ---
 
@@ -316,6 +325,7 @@ poc/noop-removal.py              network-only removal PoC (dry-run by default)
 poc/review_state.py              state oracle: recommended / NR / removed
 poc/old-review-gate.py           ~30-day edit-window probe (dry-run by default)
 poc/mobile-sign.py               Android GraphQL request-signing reference
+poc/biz-website-ssrf.py          business websiteUrl SSRF probe (restores by default)
 docs/idor.md                     full technical report, timeline, evidence
 docs/oracle.md                   how to read review state without /biz
 docs/edit-behaviour.md           full matrix, handling rules, filter reality
@@ -324,6 +334,7 @@ docs/cannot-edit-too-old.md      2026-11-30 edit-window boundary + bypass attemp
 docs/network-playbook.md         network-only workflow, DataDome bypass, doc IDs
 docs/traps-and-conditions.md     conditions, response matrix, account traps
 docs/methodology.md              reasoning trail and two-account protocol
+docs/ssrf-biz-website.md         2026-11-29 SSRF via EditBasicBizInfo, CVSS 7.7
 runner/flow.js                   login + mutation harness (STAGE=idor, nral, counts, ...)
 run-idor.ps1                     wrapper
 ```
@@ -340,8 +351,38 @@ run-idor.ps1                     wrapper
 - 2026-11-29 — no-op foreign edit on a recommended third-party review (`xTPoKjyafiM9UVoEQY27rQ`, Garaje) moved it to `adminRemovedReviews` in ~30s and the `?hrid=` page stopped rendering in ~60s. A second target (`xFWgQYIUkQdvRAzJl-hOGA`) was also removed after a failed content edit + successful no-op restore.
 - 2026-11-29 — third confirmation on a 22-day-old review (`BJdmaS63YUopYyfTF5lRzw`, Champagne Poetry Patisserie): foreign `DeleteReview` → `FORBIDDEN` from two accounts, no-op foreign `EditReview` → `EditReviewSuccess`, removed in 15s (`removedCount` 4→5, `?hrid=` dropped).
 - 2026-11-29 — network-only playbook, traps/conditions matrix and methodology added to `docs/`; removal PoC added to `poc/`.
+- 2026-11-29 — adjacent SSRF found while pivoting off the locked review object: `EditBasicBizInfo.websiteUrl` is fetched from `52.35.20.1` (AWS us-west-2) within seconds, redirects are followed, and a direct private-IP rejection is bypassed by a public redirector to `169.254.255.254:1337`. Documented as a separate 7.7 finding in `docs/ssrf-biz-website.md`.
 - 2026-11-30 — edit window measured at ~30 days (22 days editable, 34/317 days blocked). 27 origins, rating-only edits, prior-revision encids, `bse` cookie randomisation, `reviewSessionId`, 50+ input-field probes and the signed mobile gateway all failed to bypass `CANNOT_EDIT_TOO_OLD`; Android signing scheme recovered and documented in `docs/cannot-edit-too-old.md`.
 - Not disclosed to Yelp. The 2026-11-27 sandbox accounts were used for the original tests. The 2026-11-29 removal tests used a separate confirmed consumer account; two third-party reviews were removed and could not be restored by the tester.
+
+## 12. Adjacent finding — SSRF via `EditBasicBizInfo` (2026-11-29)
+
+While the >30-day review removal goal was blocked, the pivot was: stop
+attacking the `Review` object, enumerate other user-controlled fields that
+make the backend act on a URL. `EditBasicBizInfo.websiteUrl` does exactly
+that.
+
+```
+POST https://biz.yelp.com/gql/batch
+operationName: EditBasicBizInfo
+documentId:    3246686b9e33168e5482a6e8c45c95e017ff91ed76f0fd9efed445c63a7c3e17
+input:         { businessEncid: <owned>, websiteUrl: <arbitrary URL> }
+```
+
+- Server-side `GET` observed from `52.35.20.1` (AS16509, AWS us-west-2),
+  Chrome 60 macOS UA, seconds after the mutation.
+- `tinyurl.com` and `clck.ru` redirects are followed to the final host.
+- `http://169.254.255.254:1337/...` directly → `errorField: url`;
+  the same address via a public redirector → fetched.
+- Blind SSRF: the fetcher's response is not reflected. Internal GraphQL did
+  not process the GET mutation, so no review was removed.
+- CVSS 3.1 **7.7** `AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N`; `C:L` if only
+  external fetch is counted. Full report:
+  [`docs/ssrf-biz-website.md`](docs/ssrf-biz-website.md).
+
+This is an unrelated bug class and does not help the removal primitive; it is
+kept in this repo because it came out of the same pivot and is the
+highest-severity finding here.
 
 ## Disclaimer
 

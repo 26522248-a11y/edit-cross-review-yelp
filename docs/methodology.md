@@ -151,3 +151,56 @@ review text unnecessarily.
   listings and make the results unreproducible.
 - If a test removes a real review, report it to the program with the encid and
   timestamps so the author can be restored.
+
+---
+
+## 8. Lateral pivot: when the object is locked, find the surface that acts on it
+
+The >30-day removal goal stalled because every review-side mutation hit the
+same server-side gate. Continuing to fuzz the same input is low yield. The
+useful reframe was:
+
+> Do not ask "which field bypasses the `EditReview` gate". Ask "which
+> user-controlled field causes the backend to perform an action?"
+
+Two questions generate candidates quickly:
+
+1. **What does the backend dereference?** URL fields, webhook fields,
+   import-from-URL, image/avatar fetchers, "verify your site" flows.
+2. **Which object does the caller already legitimately control?** A business
+   page is attacker-owned; its link fields are writable with no special
+   privilege.
+
+In this case the business profile bundle exposed `websiteUrl`, `menuUrl` and
+similar free-form link fields. Setting only `websiteUrl` to a unique webhook
+path produced a `GET` from Yelp production AWS within seconds. That is a real
+server-side fetch, not a browser prefetch, because the token was unique and
+the source IP/UA were the backend's.
+
+General form of the pivot:
+
+```
+goal blocked on object X
+  -> list mutations on adjacent objects you own
+  -> rank fields the server must dereference (URLs, imports, previews)
+  -> unique-token test (webhook) before any exploit attempt
+  -> classify: browser / CDN / backend (source IP + UA + timing)
+  -> test redirect handling (public redirector -> second token)
+  -> test validation boundaries (direct private IP vs redirect to it)
+  -> restore state, keep the raw request/response and hit log
+```
+
+Controls that stop the classic false positives:
+
+| False positive | Control |
+|---|---|
+| The page itself fetched the URL | Unique token; compare source IP with your own |
+| CDN/crawler prefetch | UA + ASN + hit timing; repeat with a fresh token |
+| The response proves the fetch | It does not — only the out-of-band hit does |
+| Redirect test hit a cache | Second, unrelated redirector and a fresh unique path |
+| Validation looks solid | Test the same blocked address through a redirect |
+
+Scope note: URL-fetch fields are still real user data paths. Use your own
+business page, a webhook you control, and restore the field. Do not point the
+fetcher at third-party infrastructure or internal ranges beyond a single
+reachability check.

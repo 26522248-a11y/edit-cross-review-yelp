@@ -9,3 +9,7 @@ profiles/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# python
+__pycache__/
+*.pyc
