@@ -28,6 +28,17 @@ No ownership check on `reviewEncid`. No prompt, no consent, no notification.
 > The original 6.5 score applies to the text change; the removal primitive is
 > scored **8.1** (`AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H`) because the review is
 > removed from public view. A conservative `A:N` scoring gives 6.5.
+>
+> **2026-11-30 — edit window is ~30 days; no bypass found.** The window is
+> bounded by the review's `createdAt`: 22 days works, 34 days and 317 days
+> return `CANNOT_EDIT_TOO_OLD`. The gate is server-side and runs after input
+> validation. 27 `reviewOrigin` values, rating-only edits, `previousReviews`
+> encids, experiment cookies (`bse`), `reviewSessionId`, schema-field probes
+> (`EditReviewInput` has exactly 5 fields) and the signed mobile gateway were
+> tested; none bypassed it. Details and the mobile signing reference:
+> [`docs/cannot-edit-too-old.md`](docs/cannot-edit-too-old.md),
+> [`poc/old-review-gate.py`](poc/old-review-gate.py),
+> [`poc/mobile-sign.py`](poc/mobile-sign.py).
 
 ---
 
@@ -303,10 +314,13 @@ poc/console-snippet.js           paste-in-console PoC
 poc/harvest-targets.js           public encid harvest (NR + removed buckets)
 poc/noop-removal.py              network-only removal PoC (dry-run by default)
 poc/review_state.py              state oracle: recommended / NR / removed
+poc/old-review-gate.py           ~30-day edit-window probe (dry-run by default)
+poc/mobile-sign.py               Android GraphQL request-signing reference
 docs/idor.md                     full technical report, timeline, evidence
 docs/oracle.md                   how to read review state without /biz
 docs/edit-behaviour.md           full matrix, handling rules, filter reality
 docs/removal-via-noop-edit.md    2026-11-29 removal primitive, CVSS 8.1
+docs/cannot-edit-too-old.md      2026-11-30 edit-window boundary + bypass attempts
 docs/network-playbook.md         network-only workflow, DataDome bypass, doc IDs
 docs/traps-and-conditions.md     conditions, response matrix, account traps
 docs/methodology.md              reasoning trail and two-account protocol
@@ -326,6 +340,7 @@ run-idor.ps1                     wrapper
 - 2026-11-29 — no-op foreign edit on a recommended third-party review (`xTPoKjyafiM9UVoEQY27rQ`, Garaje) moved it to `adminRemovedReviews` in ~30s and the `?hrid=` page stopped rendering in ~60s. A second target (`xFWgQYIUkQdvRAzJl-hOGA`) was also removed after a failed content edit + successful no-op restore.
 - 2026-11-29 — third confirmation on a 22-day-old review (`BJdmaS63YUopYyfTF5lRzw`, Champagne Poetry Patisserie): foreign `DeleteReview` → `FORBIDDEN` from two accounts, no-op foreign `EditReview` → `EditReviewSuccess`, removed in 15s (`removedCount` 4→5, `?hrid=` dropped).
 - 2026-11-29 — network-only playbook, traps/conditions matrix and methodology added to `docs/`; removal PoC added to `poc/`.
+- 2026-11-30 — edit window measured at ~30 days (22 days editable, 34/317 days blocked). 27 origins, rating-only edits, prior-revision encids, `bse` cookie randomisation, `reviewSessionId`, 50+ input-field probes and the signed mobile gateway all failed to bypass `CANNOT_EDIT_TOO_OLD`; Android signing scheme recovered and documented in `docs/cannot-edit-too-old.md`.
 - Not disclosed to Yelp. The 2026-11-27 sandbox accounts were used for the original tests. The 2026-11-29 removal tests used a separate confirmed consumer account; two third-party reviews were removed and could not be restored by the tester.
 
 ## Disclaimer
