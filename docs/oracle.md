@@ -62,3 +62,15 @@ Also available as a plain page: `https://www.yelp.com/not_recommended_reviews/<s
 ## What "recommended" is not
 
 Not a stored flag and not writable. Field fuzzing against `CreateReviewInput` returned `not defined by type` for all 44 candidates including `isRecommended`, `status`, `state`, `createdAt`. The only re-scoring trigger is an edit, and the classifier can flip in either direction afterwards. Treat every edit as a **re-roll with an upside and a downside**, not as a switch.
+
+## 2026-11-29 addendum — edits can push a recommended review straight to removed
+
+A no-op `EditReview` from a different confirmed account on a recommended
+review returns `EditReviewSuccess` and re-enters moderation. The target moved
+to `adminRemovedReviews` within 30–60 seconds; `?hrid=` stopped rendering it.
+A content-changing foreign edit returned 500 but the re-moderation side effect
+still fired on a second target.
+
+Read the state before and after every edit, even a no-op. If the review is in
+`adminRemovedReviews`, edits return 500 and it cannot be restored from the
+tester side. See `docs/removal-via-noop-edit.md`.

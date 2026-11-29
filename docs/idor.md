@@ -132,3 +132,21 @@ An 8.0–8.5 requires `A:H` on top, i.e. a cross-account **delete** (deleted rev
 ## 10. Disclosure status
 
 Not reported to Yelp. Tested only with self-owned accounts except one third-party review (`-Bg0zhXP1OhZH3wsJQxsrg`, restored with a no-op edit). Review `09773aYTIbSk12Zt2sHnnQ` was restored to its original text and 5 stars.
+
+## 11. 2026-11-29 addendum — delete blocked, removal primitive found
+
+- `DeleteReview` documentId recovered: `2e5451411c087b495d337aee60c4e78896e01ad7f6eb113baf0b7e4baa7875e9`.
+  Cross-account delete on a foreign review returns
+  `DeleteReviewError FORBIDDEN`. Own-review delete returns
+  `DeleteReviewSuccess`.
+- With a confirmed foreign account, `EditReview` still accepts a foreign
+  review: a **no-op** edit returns `EditReviewSuccess`; content-changing
+  edits return `UPSTREAM_SERVICE_ERROR` 500.
+- The no-op edit re-enters moderation and moves a recommended review to
+  `adminRemovedReviews` within 30–60s; the public `?hrid=` page stops
+  rendering it. Reproduced on two recommended third-party reviews
+  (`xTPoKjyafiM9UVoEQY27rQ`, `xFWgQYIUkQdvRAzJl-hOGA`).
+- Severity for the removal primitive: 8.1
+  `AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H` (6.5 if availability is scored N).
+- Full report: `docs/removal-via-noop-edit.md`. Network-only PoC:
+  `poc/noop-removal.py`. Conditions: `docs/traps-and-conditions.md`.

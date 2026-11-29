@@ -56,3 +56,19 @@ The IDOR's role in this: it lets you fire the only re-scoring trigger on reviews
 [ ] one request, verify ?hrid= after, then restore
 [ ] other account / business untouched for the rest of the session
 ```
+
+## 2026-11-29 addendum — no-op edits are destructive
+
+A **no-op** edit (the current text and rating) from a *different, confirmed*
+account returns `EditReviewSuccess` on a foreign review and re-enters
+moderation. On a recommended review, the target is moved to
+`adminRemovedReviews` within 30–60 seconds; the `?hrid=` page stops rendering
+it. Content-changing foreign edits return 500, but the re-moderation side
+effect can still fire. There is no tester-side restore after removal.
+
+Consequences for the checklist:
+
+- Do not treat a no-op edit as a safe probe on a review you do not own.
+- Run the state oracle before and after; a 200 response is not the end state.
+- Prefer self-authored reviews for iteration; see
+  `docs/removal-via-noop-edit.md` for the full primitive and evidence.

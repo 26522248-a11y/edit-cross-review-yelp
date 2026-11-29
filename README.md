@@ -13,6 +13,22 @@ Server     → {"__typename":"EditReviewSuccess","review":{"encid":"09773a..."}}
 
 No ownership check on `reviewEncid`. No prompt, no consent, no notification.
 
+> **2026-11-29 update — forced removal.** A confirmed foreign account can
+> submit a **no-op `EditReview`** (the review's current text and rating) and
+> receive `EditReviewSuccess`. The review re-enters moderation and is moved
+> from the recommended feed to `adminRemovedReviews` within 30–60 seconds;
+> the public `?hrid=` page stops rendering it. Content-changing foreign edits
+> now return `UPSTREAM_SERVICE_ERROR` (500) but the re-moderation side effect
+> can still fire. This is a live cross-account review-removal primitive, not
+> just a text IDOR. Details, PoC and the state matrix:
+> [`docs/removal-via-noop-edit.md`](docs/removal-via-noop-edit.md),
+> [`docs/traps-and-conditions.md`](docs/traps-and-conditions.md),
+> [`poc/noop-removal.py`](poc/noop-removal.py).
+>
+> The original 6.5 score applies to the text change; the removal primitive is
+> scored **8.1** (`AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H`) because the review is
+> removed from public view. A conservative `A:N` scoring gives 6.5.
+
 ---
 
 ## 1. Why this matters
@@ -245,6 +261,9 @@ Cheap, unauthenticated, no proxy — all in a plain local Chrome:
 
 ## 8. Severity, honestly
 
+Two impacts, two scores:
+
+**A. Cross-account text/rating edit (original write-up):**
 `AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N` = **6.5 Medium**.
 
 - `PR:L` — an account is required. An unauthenticated `EditReview` with a fresh cookie jar returns `DOWNSTREAM_SERVICE_ERROR`, never success.
@@ -252,9 +271,18 @@ Cheap, unauthenticated, no proxy — all in a plain local Chrome:
 - `C:N` — the response only echoes the encid; no private data leaks.
 - `A:N` — service availability unaffected.
 
-8.0–8.5 would need a **cross-account delete** (`A:H` on top of `I:H`) or an unauthenticated variant. `DeleteReview`'s `documentId` was not recovered: the profile card has no overflow/remove control and `/review_share` is DataDome-gated for automation. That is the remaining follow-up, not a proven finding.
+**B. Cross-account removal via no-op `EditReview` (2026-11-29):**
+`AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H` = **8.1 High**.
 
-Impact is amplified by the fact that encids are public and the attack is a single request from a browser console — no tooling, no special access.
+- The target review is moved from the recommended feed to `adminRemovedReviews` and stops rendering on `?hrid=` within 30–60s.
+- `I:H` — the moderation status and the public rating/review set are changed on a foreign object.
+- `A:H` — the review content is removed from public view.
+- The side effect also fires when the content edit returns 500, so it does not depend on a successful text change.
+- If availability is scored `N` (the text is hidden, not deleted, and the author can appeal), the removal is **6.5**.
+
+`DeleteReview`'s documentId was recovered during the 2026-11-29 session (`2e5451411c087b495d337aee60c4e78896e01ad7f6eb113baf0b7e4baa7875e9`). Cross-account `DeleteReview` returns `DeleteReviewError FORBIDDEN`; the 8.x path is the no-op-edit re-moderation removal, not a hard delete.
+
+Impact is amplified by the fact that encids are public and the attack is a single request — no tooling, no special access. The batch endpoint accepts an array of `EditReview` operations, so many targets can be submitted in one request.
 
 ---
 
@@ -270,14 +298,20 @@ Impact is amplified by the fact that encids are public and the attack is a singl
 ## 10. Repo map
 
 ```
-README.md                  this writeup
-poc/console-snippet.js     paste-in-console PoC
-poc/harvest-targets.js     public encid harvest (NR + removed buckets)
-docs/idor.md               full technical report, timeline, evidence
-docs/oracle.md             how to read review state without /biz
-docs/edit-behaviour.md     full matrix, handling rules, filter reality
-runner/flow.js             login + mutation harness (STAGE=idor, nral, counts, ...)
-run-idor.ps1               wrapper
+README.md                        this writeup
+poc/console-snippet.js           paste-in-console PoC
+poc/harvest-targets.js           public encid harvest (NR + removed buckets)
+poc/noop-removal.py              network-only removal PoC (dry-run by default)
+poc/review_state.py              state oracle: recommended / NR / removed
+docs/idor.md                     full technical report, timeline, evidence
+docs/oracle.md                   how to read review state without /biz
+docs/edit-behaviour.md           full matrix, handling rules, filter reality
+docs/removal-via-noop-edit.md    2026-11-29 removal primitive, CVSS 8.1
+docs/network-playbook.md         network-only workflow, DataDome bypass, doc IDs
+docs/traps-and-conditions.md     conditions, response matrix, account traps
+docs/methodology.md              reasoning trail and two-account protocol
+runner/flow.js                   login + mutation harness (STAGE=idor, nral, counts, ...)
+run-idor.ps1                     wrapper
 ```
 
 ---
@@ -287,10 +321,14 @@ run-idor.ps1               wrapper
 - 2026-11-27 — `CreateReview` / `EditReview` persisted-query IDs recovered from the bundle.
 - 2026-11-27 — account A creates `09773a…`; account B edits it via `/gql/batch` → `EditReviewSuccess`, twice (change + restore).
 - 2026-11-27 — edit matrix and filter oracle measured; no write path for recommendation state found.
-- Not disclosed to Yelp. Two sandbox accounts were used (`duatravelsuk@gmail.com` as owner, `wisejayc@gmail.com` as attacker; both throwaway, may still be alive); second-hand reviews were restored where touched.
+- 2026-11-29 — `DeleteReview` documentId recovered (`2e545141…`); cross-account delete returns `FORBIDDEN`.
+- 2026-11-29 — second confirmed consumer account; foreign no-op `EditReview` returns `EditReviewSuccess`; foreign content changes return `UPSTREAM_SERVICE_ERROR` 500.
+- 2026-11-29 — no-op foreign edit on a recommended third-party review (`xTPoKjyafiM9UVoEQY27rQ`, Garaje) moved it to `adminRemovedReviews` in ~30s and the `?hrid=` page stopped rendering in ~60s. A second target (`xFWgQYIUkQdvRAzJl-hOGA`) was also removed after a failed content edit + successful no-op restore.
+- 2026-11-29 — network-only playbook, traps/conditions matrix and methodology added to `docs/`; removal PoC added to `poc/`.
+- Not disclosed to Yelp. The 2026-11-27 sandbox accounts were used for the original tests. The 2026-11-29 removal tests used a separate confirmed consumer account; two third-party reviews were removed and could not be restored by the tester.
 
 ## Disclaimer
 
-Testing was done on Yelp production with two self-owned accounts. Two reviews of third parties were touched: one was moved from `not recommended` to `admin removed` by a no-op edit and was not restored (`-Bg0zhXP1OhZH3wsJQxsrg`), one rejected the edit as too old (`CANNOT_EDIT_TOO_OLD`). Numbers are single-machine measurements from a 4 GB Windows box behind a US residential proxy, not a controlled lab. Yelp changes bundles and paths regularly — selectors and `documentId`s are the parts most likely to rot first.
+Testing was done on Yelp production with self-owned accounts. Reviews of third parties were touched in the course of the research: one was moved from `not recommended` to `admin removed` by a no-op edit and was not restored (`-Bg0zhXP1OhZH3wsJQxsrg`), one rejected the edit as too old (`CANNOT_EDIT_TOO_OLD`). In the 2026-11-29 removal tests, two recommended third-party reviews on Garaje (`xTPoKjyafiM9UVoEQY27rQ`, `xFWgQYIUkQdvRAzJl-hOGA`) were moved to `adminRemovedReviews` by a foreign no-op `EditReview` and could not be restored from the tester side; the authors may need to appeal to Yelp. No PII was accessed. Numbers are single-machine measurements behind a US residential proxy, not a controlled lab. Yelp changes bundles and paths regularly — selectors and `documentId`s are the parts most likely to rot first.
 
 MIT licensed. Not affiliated with Yelp.
