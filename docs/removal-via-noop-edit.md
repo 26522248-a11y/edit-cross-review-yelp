@@ -143,10 +143,17 @@ Two independent third-party reviews on Garaje (San Francisco). Both were in
 the recommended `GetBusinessReviewFeed` output immediately before the
 requests. Reviewer names are public; review text is omitted.
 
+A third confirmation was run on 2026-11-29 against a 22-day-old review on a
+different business (`champagne-poetry-patisserie-portland`), still inside the
+edit window. The author was not the session user; `DeleteReview` from two
+unrelated accounts returned `FORBIDDEN`, while the no-op `EditReview` returned
+`EditReviewSuccess` and the review moved to `adminRemovedReviews` within 15s.
+
 | # | Review encid | Created | Rating | Before | Action | After |
 |---|---|---|---|---|---|---|
 | 1 | `xTPoKjyafiM9UVoEQY27rQ` | 2026-11-01 | 4★ | recommended, not in NRR/removed | no-op `EditReview` → `EditReviewSuccess` | moved to `adminRemovedReviews` in ~30s; `?hrid=` stopped rendering in ~60s |
 | 2 | `xFWgQYIUkQdvRAzJl-hOGA` | 2026-11-04 | 2★ | recommended | content edit → 500; no-op restore → `EditReviewSuccess` | found in `adminRemovedReviews` (text null) |
+| 3 | `BJdmaS63YUopYyfTF5lRzw` | 2026-11-06 | 1★ | recommended, `?hrid=` rendered, not in NRR/removed | foreign `DeleteReview` → `FORBIDDEN`; no-op `EditReview` → `EditReviewSuccess` | `removedCount` 4→5 in 15s, `?hrid=` dropped, **author delete never succeeded** |
 
 Reproduction scripts and raw outputs are in `poc/noop-removal.py` and
 `poc/review_state.py`; the local evidence files from the original test are

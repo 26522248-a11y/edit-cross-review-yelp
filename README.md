@@ -324,6 +324,7 @@ run-idor.ps1                     wrapper
 - 2026-11-29 — `DeleteReview` documentId recovered (`2e545141…`); cross-account delete returns `FORBIDDEN`.
 - 2026-11-29 — second confirmed consumer account; foreign no-op `EditReview` returns `EditReviewSuccess`; foreign content changes return `UPSTREAM_SERVICE_ERROR` 500.
 - 2026-11-29 — no-op foreign edit on a recommended third-party review (`xTPoKjyafiM9UVoEQY27rQ`, Garaje) moved it to `adminRemovedReviews` in ~30s and the `?hrid=` page stopped rendering in ~60s. A second target (`xFWgQYIUkQdvRAzJl-hOGA`) was also removed after a failed content edit + successful no-op restore.
+- 2026-11-29 — third confirmation on a 22-day-old review (`BJdmaS63YUopYyfTF5lRzw`, Champagne Poetry Patisserie): foreign `DeleteReview` → `FORBIDDEN` from two accounts, no-op foreign `EditReview` → `EditReviewSuccess`, removed in 15s (`removedCount` 4→5, `?hrid=` dropped).
 - 2026-11-29 — network-only playbook, traps/conditions matrix and methodology added to `docs/`; removal PoC added to `poc/`.
 - Not disclosed to Yelp. The 2026-11-27 sandbox accounts were used for the original tests. The 2026-11-29 removal tests used a separate confirmed consumer account; two third-party reviews were removed and could not be restored by the tester.
 
