@@ -103,10 +103,12 @@ async function ipOf(px) {
   try { return JSON.parse(r.body).ip; } catch (e) { return null; }
 }
 async function gate(px) {
-  const r = await httpViaProxy(px, { path: '/login/' }).catch(() => null);
-  const code = r ? String(r.status) : '000';
-  const len = r && r.body ? r.body.length : 0;
-  return { code, len, ok: code === '200' && len > 100000 };
+  try {
+    const r = await httpViaProxy(px, { path: '/login/' });
+    const code = r ? String(r.status) : '000';
+    const len = r && r.body ? r.body.length : 0;
+    return { code, len, ok: code === '200' && len > 100000 };
+  } catch (e) { return { code: '000', len: 0, ok: false, err: e.message }; }
 }
 async function resolveAlias(px, alias) {
   const body = JSON.stringify([{ operationName: 'NotRecommendedReviewsPageData', variables: { businessEncidOrAlias: alias, nrrFirst: 1, nrrAfter: null, removedFirst: 1, removedAfter: null }, extensions: { operationType: 'query', documentId: K.queryDoc } }]);
@@ -259,7 +261,7 @@ async function processChunk(ctx, jobs, px, bid) {
   const b0 = now();
   const sP = openBrowser(px, bid, rec, ctx);        // chạy song song với gate
   const [g, sess] = await Promise.all([gP, sP]);
-  rec({ ev: 'gate', bid, code: g && g.code, len: g && g.len, ms: now() - g0 });
+  rec({ ev: 'gate', bid, code: g && g.code, len: g && g.len, err: g && g.err, ms: now() - g0 });
   rec({ ev: 'browser', bid, ms: now() - b0 });
   if (!g || !g.ok || !sess) { if (sess) sess.close(); return { ok: false, out, why: !sess ? 'cdp' : 'gate' }; }
   ipP.then(ip => { ctx.ipByBid[bid] = { ip, cred: px.u }; rec({ ev: 'ip', bid, ip }); });
@@ -401,6 +403,7 @@ async function main() {
   }
 
   // ---- run ----
+  try { for (const d of fs.readdirSync(os.tmpdir())) { if (/^(cy\d+-|cdp-)/.test(d)) { const p = path.join(os.tmpdir(), d); if (now() - fs.statSync(p).mtimeMs > 600000) fs.rmSync(p, { recursive: true, force: true }); } } } catch (e) {}
   const t0 = now();
   const url = A.url || '';
   const alias = A.alias || (url.match(/\/biz\/([A-Za-z0-9_-]+)/) || [])[1];
