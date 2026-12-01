@@ -13,3 +13,8 @@ desktop.ini
 # python
 __pycache__/
 *.pyc
+
+# secrets / runtime
+proxies.txt
+hits.txt
+targets.json
