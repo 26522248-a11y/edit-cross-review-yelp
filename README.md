@@ -107,6 +107,13 @@ Notes on the shape:
 - `reviewOrigin` is required. `biz-details-war-button` is what the composer sends. Missing it → validation error.
 - `reviewSessionId` is optional and accepted on both create and edit. No observable moderation effect.
 - `rating` is an integer 1–5. A string (`"5"`) fails validation.
+- **Posting a new review** uses the same endpoint/body with
+  `operationName: CreateReview` and
+  `documentId e99ac0db780e2a147705ff77cd3e4ab975e4aaf7440148d3884a230577a51c63`
+  (`input: businessEncid, rating, comment, reviewOrigin[, reviewSessionId]`).
+  Full recipe, error codes and cleanup:
+  [`docs/create-review-api.md`](docs/create-review-api.md),
+  [`poc/create-review.py`](poc/create-review.py).
 
 ### Auth / anti-bot reality
 
@@ -326,6 +333,7 @@ poc/review_state.py              state oracle: recommended / NR / removed
 poc/old-review-gate.py           ~30-day edit-window probe (dry-run by default)
 poc/mobile-sign.py               Android GraphQL request-signing reference
 poc/biz-website-ssrf.py          business websiteUrl SSRF probe (restores by default)
+poc/create-review.py             network-only review posting (dry-run by default)
 docs/idor.md                     full technical report, timeline, evidence
 docs/oracle.md                   how to read review state without /biz
 docs/edit-behaviour.md           full matrix, handling rules, filter reality
@@ -335,6 +343,7 @@ docs/network-playbook.md         network-only workflow, DataDome bypass, doc IDs
 docs/traps-and-conditions.md     conditions, response matrix, account traps
 docs/methodology.md              reasoning trail and two-account protocol
 docs/ssrf-biz-website.md         2026-11-29 SSRF via EditBasicBizInfo, CVSS 7.7
+docs/create-review-api.md        one-request review posting: doc ID, input, errors
 runner/flow.js                   login + mutation harness (STAGE=idor, nral, counts, ...)
 run-idor.ps1                     wrapper
 ```
@@ -353,6 +362,7 @@ run-idor.ps1                     wrapper
 - 2026-11-29 — network-only playbook, traps/conditions matrix and methodology added to `docs/`; removal PoC added to `poc/`.
 - 2026-11-29 — adjacent SSRF found while pivoting off the locked review object: `EditBasicBizInfo.websiteUrl` is fetched from `52.35.20.1` (AWS us-west-2) within seconds, redirects are followed, and a direct private-IP rejection is bypassed by a public redirector to `169.254.255.254:1337`. Documented as a separate 7.7 finding in `docs/ssrf-biz-website.md`.
 - 2026-11-30 — edit window measured at ~30 days (22 days editable, 34/317 days blocked). 27 origins, rating-only edits, prior-revision encids, `bse` cookie randomisation, `reviewSessionId`, 50+ input-field probes and the signed mobile gateway all failed to bypass `CANNOT_EDIT_TOO_OLD`; Android signing scheme recovered and documented in `docs/cannot-edit-too-old.md`.
+- 2026-11-30 — network-only review posting documented: `CreateReview` documentId, five-field input, error-code table, dedupe/rate-limit behaviour and cleanup (`docs/create-review-api.md`, `poc/create-review.py`).
 - Not disclosed to Yelp. The 2026-11-27 sandbox accounts were used for the original tests. The 2026-11-29 removal tests used a separate confirmed consumer account; two third-party reviews were removed and could not be restored by the tester.
 
 ## 12. Adjacent finding — SSRF via `EditBasicBizInfo` (2026-11-29)
